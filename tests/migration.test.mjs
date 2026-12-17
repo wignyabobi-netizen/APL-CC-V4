@@ -9,7 +9,11 @@ import {
   isTrustedRendererUrl,
   resolveAppAssetPath,
 } from '../electron/protocol.ts';
-import { DesktopSecretStore, migrateLegacyPlaintextToken } from '../electron/secrets.ts';
+import {
+  DesktopSecretStore,
+  isRendererSecretKeyAllowed,
+  migrateLegacyPlaintextToken,
+} from '../electron/secrets.ts';
 import {
   checkGithubReleaseUpdate,
   compareSemver,
@@ -21,7 +25,7 @@ function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-test('migrateWebDataToDesktop migrates cleanly, strips secrets, creates backup, and is idempotent', () => {
+test('migrateWebDataToDesktop migrates cleanly as APL-CC-V4, strips secrets, creates backup, and is idempotent', () => {
   const dir = makeTempDir('apl-cc-mig-');
   try {
     const payload = {
@@ -46,6 +50,7 @@ test('migrateWebDataToDesktop migrates cleanly, strips secrets, creates backup, 
     assert.ok(!bundleRaw.includes('super-secret-token-12345'));
     assert.ok(!bundleRaw.includes('sk-ant-secret-999999'));
     const parsed = JSON.parse(bundleRaw);
+    assert.equal(parsed.app, 'APL-CC-V4');
     assert.equal(parsed.settings.bridgeToken, '');
     assert.equal(parsed.settings.freeLlmApiKey, '');
     assert.equal(parsed.secretsExcluded, true);
@@ -123,44 +128,119 @@ test('protocol resolveAppAssetPath confines requests to distDir and rejects trav
   }
 });
 
-test('DesktopSecretStore encrypts with safeStorage and refuses plaintext fallback when unavailable', async () => {
-  const dir = makeTempDir('apl-cc-sec-');
+test('DesktopSecretStore safeStorage async API: unavailable, async init, encrypt/decrypt errors, key rotation, corruption, and zero plaintext fallback', async () => {
+  const dirUnavailable = makeTempDir('apl-cc-sec-unavail-');
+  const dirAsync = makeTempDir('apl-cc-sec-async-');
+  const dirCorrupt = makeTempDir('apl-cc-sec-corrupt-');
   try {
-    const unavailable = new DesktopSecretStore(dir, {
-      isEncryptionAvailable: () => false,
-      encryptString: () => Buffer.from(''),
-      decryptString: () => '',
+    // 1 & 9: Unavailable safeStorage refuses writes & never creates plaintext files
+    const unavailable = new DesktopSecretStore(dirUnavailable, {
+      isAsyncEncryptionAvailable: async () => false,
+      encryptStringAsync: async () => Buffer.from(''),
+      decryptStringAsync: async () => ({ result: '', shouldReEncrypt: false }),
     });
-    const denied = await unavailable.set('bridgeToken', 'abc123456789');
+    assert.equal(await unavailable.isAvailableAsync(), false);
+    const denied = await unavailable.set('bridgeToken', 'abc1234567890123');
     assert.equal(denied.ok, false);
+    assert.equal(fs.existsSync(path.join(dirUnavailable, 'secrets.enc.json')), false);
+    assert.equal(fs.existsSync(path.join(dirUnavailable, 'bridge-token')), false);
 
-    const store = new DesktopSecretStore(dir, {
-      isEncryptionAvailable: () => true,
-      encryptString: (s) => Buffer.from(`enc:${s}`, 'utf8'),
-      decryptString: (b) => b.toString('utf8').replace(/^enc:/, ''),
+    // 4 & 5: Async initialization + shouldReEncrypt key rotation preserving sibling keys
+    let keyVersion = 'v1';
+    const rotatingBackend = {
+      isAsyncEncryptionAvailable: async () => {
+        await new Promise((r) => setTimeout(r, 5));
+        return true;
+      },
+      encryptStringAsync: async (plain) => Buffer.from(`${keyVersion}:${plain}`, 'utf8'),
+      decryptStringAsync: async (buf) => {
+        const raw = buf.toString('utf8');
+        if (raw.startsWith('v1:')) {
+          return { result: raw.slice(3), shouldReEncrypt: keyVersion !== 'v1' };
+        }
+        if (raw.startsWith('v2:')) {
+          return { result: raw.slice(3), shouldReEncrypt: false };
+        }
+        throw new Error('Ciphertext version mismatch');
+      },
+      getSelectedStorageBackend: () => 'dpapi',
+    };
+    const store = new DesktopSecretStore(dirAsync, rotatingBackend);
+    assert.equal(await store.isAvailableAsync(), true);
+    assert.equal(store.getStorageBackend(), 'dpapi');
+    assert.equal((await store.set('bridgeToken', 'tok-real-987654321')).ok, true);
+    assert.equal((await store.set('freeLlmApiKey', 'sk-free-llm-123456')).ok, true);
+
+    const rawBefore = fs.readFileSync(store.getFilePath(), 'utf8');
+    assert.ok(!rawBefore.includes('tok-real-987654321'));
+    assert.ok(!rawBefore.includes('sk-free-llm-123456'));
+
+    // Trigger key rotation on bridgeToken read while preserving freeLlmApiKey
+    keyVersion = 'v2';
+    const rotatedRead = await store.getDetailed('bridgeToken');
+    assert.equal(rotatedRead.ok, true);
+    assert.equal(rotatedRead.value, 'tok-real-987654321');
+    assert.equal(rotatedRead.reEncrypted, true);
+    const decodedAfter = JSON.parse(fs.readFileSync(store.getFilePath(), 'utf8'));
+    assert.ok(Buffer.from(decodedAfter.bridgeToken, 'base64').toString('utf8').startsWith('v2:'));
+    assert.equal(await store.get('freeLlmApiKey'), 'sk-free-llm-123456');
+
+    // 2: encryptStringAsync failure surfaces error without destroying existing store
+    const failEncryptStore = new DesktopSecretStore(dirAsync, {
+      isAsyncEncryptionAvailable: async () => true,
+      encryptStringAsync: async () => {
+        throw new Error('DPAPI encrypt unavailable');
+      },
+      decryptStringAsync: rotatingBackend.decryptStringAsync,
     });
-    const saved = await store.set('bridgeToken', 'tok-real-987654');
-    assert.equal(saved.ok, true);
-    const rawFile = fs.readFileSync(path.join(dir, 'secrets.enc.json'), 'utf8');
-    assert.ok(!rawFile.includes('tok-real-987654'));
-    assert.equal(await store.get('bridgeToken'), 'tok-real-987654');
-    assert.equal(await store.delete('bridgeToken'), true);
-    assert.equal(await store.get('bridgeToken'), null);
+    const encFail = await failEncryptStore.set('freeLlmApiKey', 'new-value-should-fail');
+    assert.equal(encFail.ok, false);
+    assert.match(encFail.error || '', /DPAPI encrypt unavailable/);
+    assert.equal(await store.get('freeLlmApiKey'), 'sk-free-llm-123456');
+
+    // 3 & 8b: decryptStringAsync failure returns error & null without deleting entry or breaking sibling keys
+    const storedMap = JSON.parse(fs.readFileSync(store.getFilePath(), 'utf8'));
+    storedMap.bridgeToken = Buffer.from('corrupted-cipher', 'utf8').toString('base64');
+    fs.writeFileSync(store.getFilePath(), JSON.stringify(storedMap), 'utf8');
+    const decFail = await store.getDetailed('bridgeToken');
+    assert.equal(decFail.ok, false);
+    assert.equal(decFail.value, null);
+    assert.ok(store.getLastError());
+    assert.equal(await store.get('freeLlmApiKey'), 'sk-free-llm-123456');
+
+    // 8a: Corrupted secrets.enc.json must NEVER be silently overwritten by set() or delete()
+    const corruptFile = path.join(dirCorrupt, 'secrets.enc.json');
+    fs.writeFileSync(corruptFile, '{not-valid-json', 'utf8');
+    const corruptStore = new DesktopSecretStore(dirCorrupt, rotatingBackend);
+    assert.equal((await corruptStore.getDetailed('freeLlmApiKey')).ok, false);
+    assert.equal((await corruptStore.set('freeLlmApiKey', 'attempt-overwrite')).ok, false);
+    assert.equal(await corruptStore.delete('freeLlmApiKey'), false);
+    assert.equal(fs.readFileSync(corruptFile, 'utf8'), '{not-valid-json');
+
+    // 10: IPC isolation helper check
+    assert.equal(isRendererSecretKeyAllowed('bridgeToken'), false);
+    assert.equal(isRendererSecretKeyAllowed('freeLlmApiKey'), true);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dirUnavailable, { recursive: true, force: true });
+    fs.rmSync(dirAsync, { recursive: true, force: true });
+    fs.rmSync(dirCorrupt, { recursive: true, force: true });
   }
 });
 
-test('migrateLegacyPlaintextToken verifies safeStorage decryption before deleting legacy token and refuses fallback', async () => {
+test('migrateLegacyPlaintextToken verifies async safeStorage decryption before deleting legacy token and refuses fallback (6 & 7)', async () => {
   const dirA = makeTempDir('apl-cc-tok-ok-');
   const dirB = makeTempDir('apl-cc-tok-fail-');
+  const dirC = makeTempDir('apl-cc-tok-roundtrip-');
   try {
     const legacyPathA = path.join(dirA, 'bridge-token');
     fs.writeFileSync(legacyPathA, 'legacy-plaintext-bridge-token-123456\n', 'utf8');
     const storeA = new DesktopSecretStore(dirA, {
-      isEncryptionAvailable: () => true,
-      encryptString: (s) => Buffer.from(`enc:${s}`, 'utf8'),
-      decryptString: (b) => b.toString('utf8').replace(/^enc:/, ''),
+      isAsyncEncryptionAvailable: async () => true,
+      encryptStringAsync: async (s) => Buffer.from(`enc:${s}`, 'utf8'),
+      decryptStringAsync: async (b) => ({
+        result: b.toString('utf8').replace(/^enc:/, ''),
+        shouldReEncrypt: false,
+      }),
     });
 
     const first = await migrateLegacyPlaintextToken(dirA, storeA);
@@ -181,22 +261,35 @@ test('migrateLegacyPlaintextToken verifies safeStorage decryption before deletin
     const legacyPathB = path.join(dirB, 'bridge-token');
     fs.writeFileSync(legacyPathB, 'legacy-token-keep-safe-123456\n', 'utf8');
     const unavailable = new DesktopSecretStore(dirB, {
-      isEncryptionAvailable: () => false,
-      encryptString: () => Buffer.from(''),
-      decryptString: () => '',
+      isAsyncEncryptionAvailable: async () => false,
+      encryptStringAsync: async () => Buffer.from(''),
+      decryptStringAsync: async () => ({ result: '', shouldReEncrypt: false }),
     });
     const blocked = await migrateLegacyPlaintextToken(dirB, unavailable);
     assert.equal(blocked.migrated, false);
     assert.ok(blocked.error && blocked.error.length > 0);
     assert.equal(fs.existsSync(legacyPathB), true);
+
+    // Round-trip verification failure retains legacy file
+    const legacyPathC = path.join(dirC, 'bridge-token');
+    fs.writeFileSync(legacyPathC, 'legacy-token-roundtrip-123456\n', 'utf8');
+    const mismatchStore = new DesktopSecretStore(dirC, {
+      isAsyncEncryptionAvailable: async () => true,
+      encryptStringAsync: async (s) => Buffer.from(`enc:${s}`, 'utf8'),
+      decryptStringAsync: async () => ({ result: 'wrong-token', shouldReEncrypt: false }),
+    });
+    const rtFailed = await migrateLegacyPlaintextToken(dirC, mismatchStore);
+    assert.equal(rtFailed.migrated, false);
+    assert.equal(fs.existsSync(legacyPathC), true);
   } finally {
     fs.rmSync(dirA, { recursive: true, force: true });
     fs.rmSync(dirB, { recursive: true, force: true });
+    fs.rmSync(dirC, { recursive: true, force: true });
   }
 });
 
-test('compareSemver, checkGithubReleaseUpdate, and clampWindowBounds handle APL-CC-V3, prereleases, and drafts', async () => {
-  assert.equal(DEFAULT_UPDATE_REPO, 'wignyabobi-netizen/APL-CC-V3');
+test('compareSemver, checkGithubReleaseUpdate, and clampWindowBounds handle APL-CC-V4, prereleases, and drafts', async () => {
+  assert.equal(DEFAULT_UPDATE_REPO, 'wignyabobi-netizen/APL-CC-V4');
   assert.equal(compareSemver('3.0.1', '3.0.0'), 1);
   assert.equal(compareSemver('3.0.0', '3.0.0-rc.1'), 1);
   assert.equal(compareSemver('v3.0.0', '3.0.0'), 0);
@@ -208,7 +301,7 @@ test('compareSemver, checkGithubReleaseUpdate, and clampWindowBounds handle APL-
       new Response(
         JSON.stringify({
           tag_name: 'v3.1.0',
-          html_url: 'https://github.com/wignyabobi-netizen/APL-CC-V3/releases/tag/v3.1.0',
+          html_url: 'https://github.com/wignyabobi-netizen/APL-CC-V4/releases/tag/v3.1.0',
           body: 'Release notes',
         }),
         { status: 200, headers: { 'content-type': 'application/json' } }
@@ -225,7 +318,7 @@ test('compareSemver, checkGithubReleaseUpdate, and clampWindowBounds handle APL-
         JSON.stringify({
           tag_name: 'v3.1.0-rc.1',
           prerelease: true,
-          html_url: 'https://github.com/wignyabobi-netizen/APL-CC-V3/releases/tag/v3.1.0-rc.1',
+          html_url: 'https://github.com/wignyabobi-netizen/APL-CC-V4/releases/tag/v3.1.0-rc.1',
         }),
         { status: 200, headers: { 'content-type': 'application/json' } }
       ),

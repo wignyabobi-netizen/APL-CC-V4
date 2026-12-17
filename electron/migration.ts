@@ -57,7 +57,7 @@ export function migrateWebDataToDesktop(options: {
   const serialized = JSON.stringify(
     {
       schemaVersion: 1,
-      app: 'APL-CC-V3',
+      app: 'APL-CC-V4',
       secretsExcluded: true,
       migratedAt: new Date().toISOString(),
       ...sanitized,

@@ -7,8 +7,8 @@ import { Modal } from '../ui/Modal';
 import { MotionButton } from '../ui/MotionButton';
 
 const APP_VERSION = '3.0.0';
-const REPO_URL = 'https://github.com/wignyabobi-netizen/APL-CC-V3';
-const RELEASES_API = 'https://api.github.com/repos/wignyabobi-netizen/APL-CC-V3/releases/latest';
+const REPO_URL = 'https://github.com/wignyabobi-netizen/APL-CC-V4';
+const RELEASES_API = 'https://api.github.com/repos/wignyabobi-netizen/APL-CC-V4/releases/latest';
 
 function isNewerVersion(current: string, candidate: string): boolean {
   const clean = (v: string) =>
@@ -117,7 +117,7 @@ export const AboutModal: React.FC = () => {
       title={
         <span className="inline-flex items-center gap-2">
           <ClaudeLogo size={16} />
-          <span>Claude Code Studio · APL-CC-V3</span>
+          <span>Claude Code Studio · APL-CC-V4</span>
         </span>
       }
       subtitle={`v${version} · ${desktop ? `Desktop (${desktop.platform})` : 'Web Workspace'}`}

@@ -468,7 +468,7 @@ export interface StudioContextValue {
   testLocalBridge: (urlOverride?: string, tokenOverride?: string) => Promise<boolean>;
   // Desktop Modals & Data Management
   commandPaletteOpen: boolean;
-  setCommandPaletteOpen: (open: boolean) => void;
+  setCommandPaletteOpen: React.Dispatch<React.SetStateAction<boolean>>;
   diagnosticsModalOpen: boolean;
   setDiagnosticsModalOpen: (open: boolean) => void;
   aboutModalOpen: boolean;
@@ -1030,6 +1030,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({
           desktop.bridge.getInfo().catch(() => null),
           desktop.bridge.getToken().catch(() => null),
           loadPersistedSecret('freeLlmApiKey'),
+          desktop.setLanguage?.(languageRef.current).catch(() => null),
         ]);
         if (cancelled) return;
         const legacy = initialSettingsBundle.legacySecrets;
@@ -1126,6 +1127,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({
       setLanguageState(nextLang);
       saveLanguagePreference(nextLang);
       document.documentElement.lang = nextLang;
+      const desktop = getDesktopApi();
+      void desktop?.setLanguage?.(nextLang).catch(() => null);
       const nextDict = getDictionary(nextLang);
       showToast(nextDict.toasts.languageChanged, 'info');
     },
@@ -1142,7 +1145,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({
         freeLlmAppPath: (next.freeLlmAppPath || '').trim(),
       };
       setSettings(normalized);
-      void savePersistedSecret('bridgeToken', normalized.bridgeToken);
       void savePersistedSecret('freeLlmApiKey', normalized.freeLlmApiKey.trim());
       showToast(t.toasts.settingsSaved);
     },
@@ -1150,8 +1152,21 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const resetSettings = useCallback(() => {
+    const desktop = getDesktopApi();
     setSettings(DEFAULT_SETTINGS);
     void clearPersistedSecrets();
+    if (desktop) {
+      void Promise.all([
+        desktop.bridge.getInfo().catch(() => null),
+        desktop.bridge.getToken().catch(() => null),
+      ]).then(([info, tok]) => {
+        setSettings((prev) => ({
+          ...prev,
+          ...(info?.url ? { localBridgeUrl: info.url } : {}),
+          ...(tok ? { bridgeToken: tok } : {}),
+        }));
+      });
+    }
     setBridgeStatus('untested');
     setBridgeAuthError(false);
     setBridgeCheckState('idle');
@@ -4323,7 +4338,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const downloadRedactedLogs = useCallback(async (): Promise<boolean> => {
     const lines: string[] = [
-      `APL-CC-V3 Diagnostic Export (${new Date().toISOString()})`,
+      `APL-CC-V4 Diagnostic Export (${new Date().toISOString()})`,
       `Mode: ${secretStorageMode}`,
       `Bridge Status: ${bridgeStatus}`,
       `CLI Available: ${claudeCliAvailable} (${claudeCliVersion || 'none'})`,

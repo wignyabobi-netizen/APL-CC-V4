@@ -1,10 +1,10 @@
-# APL-CC-V3 — Panduan Build & QA Windows Desktop
+# APL-CC-V4 — Panduan Build & QA Windows Desktop
 
-Dokumen ini menjelaskan cara membangun, memasang, dan menguji installer Windows NSIS **Claude Code Studio (APL-CC-V3)** secara langsung pada Windows 10/11.
+Dokumen ini menjelaskan cara membangun, memasang, dan menguji installer Windows NSIS **Claude Code Studio (APL-CC-V4)** secara langsung pada Windows 10/11.
 
 ## 1. Catatan Penting Arsitektur & Keamanan
 
-- **Satu AI engine:** APL-CC-V3 hanya terhubung ke **Claude Code CLI native** yang terpasang di mesin pengguna. Installer **tidak** membundel `claude` CLI dan tidak menjalankan runtime AI kedua.
+- **Satu AI engine:** APL-CC-V4 hanya terhubung ke **Claude Code CLI native** yang terpasang di mesin pengguna. Installer **tidak** membundel `claude` CLI dan tidak menjalankan runtime AI kedua.
 - **Local Bridge:** Dijalankan sebagai `utilityProcess` terkelola di `127.0.0.1` oleh Electron. Token autentikasi disimpan melalui `safeStorage` OS (DPAPI di Windows) dan tidak pernah ditulis plaintext ke `localStorage`.
 - **UltraCode:** `CLAUDE_CODE_EFFORT_LEVEL=max` tetap dipertahankan secara default.
 - **Perlindungan data pengguna:** Installer bersifat **per-user** (`perMachine: false`, `deleteAppDataOnUninstall: false`) dan tidak pernah menimpa atau menghapus `%USERPROFILE%\.claude`, riwayat chat, agent, skills, plugin, MCP, maupun kredensial.

@@ -79,14 +79,21 @@ const StudioShell: React.FC = () => {
   const ToastIcon = activeToastStyle.Icon;
   const prefersReducedMotion = useReducedMotion();
 
+  const lastPaletteMenuAtRef = React.useRef(0);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.altKey) return;
       const mod = e.ctrlKey || e.metaKey;
       if (!mod) return;
       const key = e.key.toLowerCase();
-      if (key === 'k') {
+      if ((key === 'k' || e.code === 'KeyK') && !e.shiftKey) {
         e.preventDefault();
-        setCommandPaletteOpen(!commandPaletteOpen);
+        e.stopPropagation();
+        if (Date.now() - lastPaletteMenuAtRef.current < 150) {
+          return;
+        }
+        setCommandPaletteOpen((prev) => !prev);
         return;
       }
       if (key === ',') {
@@ -101,14 +108,14 @@ const StudioShell: React.FC = () => {
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
           target.isContentEditable);
-      if (key === 'n' && !isEditable && !e.shiftKey) {
+      if ((key === 'n' || e.code === 'KeyN') && !isEditable && !e.shiftKey) {
         e.preventDefault();
         startNewChatDraft();
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [commandPaletteOpen, setActiveTab, setCommandPaletteOpen, startNewChatDraft]);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [setActiveTab, setCommandPaletteOpen, startNewChatDraft]);
 
   useEffect(() => {
     const desktop = getDesktopApi();
@@ -119,6 +126,7 @@ const StudioShell: React.FC = () => {
           startNewChatDraft();
           break;
         case 'command-palette':
+          lastPaletteMenuAtRef.current = Date.now();
           setCommandPaletteOpen(true);
           break;
         case 'open-settings':

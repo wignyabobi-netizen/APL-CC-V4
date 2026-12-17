@@ -1,5 +1,5 @@
 {
-  "name": "apl-cc-v3",
+  "name": "apl-cc-v4",
   "private": true,
   "version": "3.0.0",
   "main": "dist-electron/main.cjs",
@@ -11,14 +11,13 @@
     "build:desktop": "vite build && node scripts/build-desktop.mjs",
     "package:win": "npm run build:desktop && electron-builder --win nsis --publish never",
     "preview": "vite preview",
-    "clean": "rm -rf dist dist-electron release server.js",
+    "clean": "node -e \"const fs=require('node:fs');for(const p of ['dist','dist-electron','release','server.js']){fs.rmSync(p,{recursive:true,force:true});}\"",
     "lint": "tsc --noEmit",
     "test": "node --import tsx --test src/utils/*.test.ts src/i18n/localization.test.ts tests/security.test.mjs tests/migration.test.mjs tests/contract.test.mjs tests/windows-integration.test.mjs",
     "test:bridge": "node --test local-bridge/bridge.test.js tests/bridge.integration.test.mjs",
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.3.3",
     "@vitejs/plugin-react": "^6.1.1",
     "dotenv": "^17.2.3",

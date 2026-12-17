@@ -49,7 +49,7 @@ export interface AplDesktopApi {
   };
   secrets: {
     isAvailable: () => Promise<boolean>;
-    getStatus: () => Promise<{ available: boolean; backend: string }>;
+    getStatus: () => Promise<{ available: boolean; backend: string | null; error?: string | null }>;
     get: (key: DesktopSecretKey) => Promise<string | null>;
     set: (key: DesktopSecretKey, value: string) => Promise<{ ok: boolean; error?: string }>;
     delete: (key: DesktopSecretKey) => Promise<boolean>;
@@ -74,6 +74,7 @@ export interface AplDesktopApi {
   updater: {
     checkForUpdates: () => Promise<DesktopUpdateCheckResult>;
   };
+  setLanguage: (lang: 'id' | 'en') => Promise<{ ok: boolean; language: 'id' | 'en' }>;
   onMenuAction: (listener: (action: DesktopMenuAction) => void) => () => void;
   openExternal: (url: string) => Promise<boolean>;
 }

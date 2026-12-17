@@ -11,7 +11,7 @@ export interface UpdateCheckResult {
   error?: string;
 }
 
-export const DEFAULT_UPDATE_REPO = 'wignyabobi-netizen/APL-CC-V3';
+export const DEFAULT_UPDATE_REPO = 'wignyabobi-netizen/APL-CC-V4';
 
 export function compareSemver(a: string, b: string): number {
   const clean = (v: string) => {
@@ -62,7 +62,7 @@ export async function checkGithubReleaseUpdate(options: {
     const res = await fetchFn(endpoint, {
       headers: {
         Accept: 'application/vnd.github+json',
-        'User-Agent': `APL-CC-V3/${currentVersion}`,
+        'User-Agent': `APL-CC-V4/${currentVersion}`,
       },
       signal: controller.signal,
     });

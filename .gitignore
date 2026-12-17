@@ -1,7 +1,14 @@
 node_modules/
 build/
 dist/
+dist-electron/
+release/
 coverage/
+playwright-report/
+test-results/
+bun.lock
+server.js
+*.tsbuildinfo
 .DS_Store
 *.log
 .env*

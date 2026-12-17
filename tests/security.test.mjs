@@ -58,7 +58,15 @@ test('Electron bridgeManager and secrets enforce OS safeStorage without plaintex
   assert.match(mgrCodeOnly, /CLAUDE_BRIDGE_SESSION_TOKEN/);
   assert.match(mgrCodeOnly, /CLAUDE_CODE_EFFORT_LEVEL:\s*'max'/);
   assert.match(secSrc, /migrateLegacyPlaintextToken/);
+  assert.match(secSrc, /isAsyncEncryptionAvailable/);
   assert.match(mainSrc, /if \(key === 'bridgeToken'\) return null/);
+  assert.match(mainSrc, /if \(key === 'bridgeToken' \|\| !isRendererSecretKeyAllowed\(key\)\)/);
+  assert.match(mainSrc, /apl:app:setLanguage/);
+
+  const lockJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'));
+  assert.ok(lockJson.packages['node_modules/@typescript/typescript-win32-x64']?.resolved);
+  assert.ok(lockJson.packages['node_modules/@typescript/typescript-linux-x64']?.resolved);
+  assert.equal(Boolean(lockJson.packages['node_modules/@google/genai']), false);
 });
 
 test('Electron preload.ts exposes only aplDesktop via contextBridge without raw Node APIs', () => {

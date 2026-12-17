@@ -7,9 +7,11 @@ import type {
 } from '../types/studio';
 import { stripSecretsFromSettings } from './secretStorage';
 
+export type BackupAppId = 'APL-CC-V4' | 'APL-CC-V3';
+
 export interface StudioBackupBundle {
   schemaVersion: 1;
-  app: 'APL-CC-V3';
+  app: BackupAppId;
   exportedAt: string;
   secretsExcluded: true;
   checksum?: string;
@@ -75,7 +77,7 @@ export function buildStudioBackupBundle(input: {
 }): StudioBackupBundle {
   const unsigned: Omit<StudioBackupBundle, 'checksum'> = {
     schemaVersion: 1,
-    app: 'APL-CC-V3',
+    app: 'APL-CC-V4',
     exportedAt: new Date().toISOString(),
     secretsExcluded: true,
     ...(input.language ? { language: input.language } : {}),
@@ -98,12 +100,13 @@ export function parseStudioBackupBundle(
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return { ok: false, error: 'Format backup tidak valid.' };
     }
-    if (parsed.schemaVersion !== 1 || parsed.app !== 'APL-CC-V3') {
+    const appHeader = parsed.app;
+    if (parsed.schemaVersion !== 1 || (appHeader !== 'APL-CC-V4' && appHeader !== 'APL-CC-V3')) {
       return { ok: false, error: 'Versi atau header file backup tidak dikenali.' };
     }
     const bundle: StudioBackupBundle = {
       schemaVersion: 1,
-      app: 'APL-CC-V3',
+      app: appHeader,
       exportedAt: typeof parsed.exportedAt === 'string' ? parsed.exportedAt : new Date().toISOString(),
       secretsExcluded: true,
     };
@@ -150,7 +153,7 @@ export function parseStudioBackupBundle(
       }
       const expected = computeBackupChecksum({
         schemaVersion: 1,
-        app: 'APL-CC-V3',
+        app: appHeader,
         exportedAt: typeof parsed.exportedAt === 'string' ? parsed.exportedAt : bundle.exportedAt,
         secretsExcluded: true,
         ...(parsed.language === 'id' || parsed.language === 'en' ? { language: parsed.language } : {}),

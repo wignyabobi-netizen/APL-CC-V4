@@ -53,6 +53,7 @@ export function getSecretStorageMode(): SecretStorageMode {
 }
 
 export async function loadPersistedSecret(key: DesktopSecretKey): Promise<string | null> {
+  if (key === 'bridgeToken') return null;
   const desktop = getDesktopApi();
   if (!desktop) return null;
   try {
@@ -66,6 +67,9 @@ export async function savePersistedSecret(
   key: DesktopSecretKey,
   value: string
 ): Promise<{ ok: boolean; persisted: boolean; error?: string }> {
+  if (key === 'bridgeToken') {
+    return { ok: true, persisted: false };
+  }
   const desktop = getDesktopApi();
   if (!desktop) {
     // Web preview: intentionally held in React memory only, never persisted to browser storage
@@ -91,11 +95,9 @@ export async function savePersistedSecret(
 export async function clearPersistedSecrets(): Promise<void> {
   const desktop = getDesktopApi();
   if (!desktop) return;
-  for (const key of SECRET_SETTING_KEYS) {
-    try {
-      await desktop.secrets.delete(key);
-    } catch {
-      // ignore
-    }
+  try {
+    await desktop.secrets.delete('freeLlmApiKey');
+  } catch {
+    // ignore
   }
 }

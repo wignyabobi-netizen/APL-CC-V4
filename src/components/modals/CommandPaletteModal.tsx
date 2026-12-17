@@ -68,7 +68,7 @@ export const CommandPaletteModal: React.FC = () => {
         label: t.nav.newChat,
         group: coreGroup,
         hint: 'Ctrl+N',
-        keywords: 'chat new draft baru',
+        keywords: 'chat new draft baru obrolan',
         icon: MessageSquarePlus,
         run: () => startNewChatDraft(),
       },
@@ -76,6 +76,7 @@ export const CommandPaletteModal: React.FC = () => {
         id: 'nav-chat',
         label: isEn ? 'Open Chat' : 'Buka Chat',
         group: navGroup,
+        keywords: 'chat open buka workspace',
         icon: MessageSquare,
         run: () => setActiveTab('chat'),
       },
@@ -83,6 +84,7 @@ export const CommandPaletteModal: React.FC = () => {
         id: 'nav-agent-map',
         label: t.nav.agentMap,
         group: navGroup,
+        keywords: 'agent map peta agen canvas graph',
         icon: GitBranch,
         run: () => setActiveTab('agent-map'),
       },
@@ -90,6 +92,7 @@ export const CommandPaletteModal: React.FC = () => {
         id: 'nav-skills',
         label: t.nav.skills,
         group: navGroup,
+        keywords: 'skills kemampuan',
         icon: Blocks,
         run: () => setActiveTab('skills'),
       },
@@ -97,6 +100,7 @@ export const CommandPaletteModal: React.FC = () => {
         id: 'nav-plugins',
         label: t.nav.plugins,
         group: navGroup,
+        keywords: 'plugins ekstensi marketplace',
         icon: Puzzle,
         run: () => setActiveTab('plugins'),
       },
@@ -104,6 +108,7 @@ export const CommandPaletteModal: React.FC = () => {
         id: 'nav-mcp',
         label: t.nav.mcp,
         group: navGroup,
+        keywords: 'mcp server model context protocol',
         icon: PlugZap,
         run: () => setActiveTab('mcp'),
       },
@@ -112,6 +117,7 @@ export const CommandPaletteModal: React.FC = () => {
         label: t.settings.title,
         group: navGroup,
         hint: 'Ctrl+,',
+        keywords: 'settings preferences pengaturan konfigurasi bridge token',
         icon: Settings,
         run: () => setActiveTab('settings'),
       },
@@ -119,7 +125,7 @@ export const CommandPaletteModal: React.FC = () => {
         id: 'open-diagnostics',
         label: isEn ? 'Connection Diagnostics' : 'Diagnostik Koneksi',
         group: systemGroup,
-        keywords: 'doctor health cli bridge status',
+        keywords: 'diagnostics doctor health cli bridge status pemeriksaan',
         icon: Activity,
         run: () => setDiagnosticsModalOpen(true),
       },
@@ -127,6 +133,7 @@ export const CommandPaletteModal: React.FC = () => {
         id: 'test-bridge',
         label: t.topbar.testBridge,
         group: systemGroup,
+        keywords: 'test bridge cek koneksi ulang reconnect',
         icon: RefreshCw,
         run: () => void testLocalBridge(),
       },
@@ -134,6 +141,7 @@ export const CommandPaletteModal: React.FC = () => {
         id: 'toggle-sidebar',
         label: isEn ? 'Toggle Sidebar' : 'Ubah Tampilan Sidebar',
         group: coreGroup,
+        keywords: 'toggle sidebar panel kiri sembunyikan tampilkan',
         icon: PanelLeft,
         run: () => toggleSidebarCollapsed(),
       },
@@ -141,6 +149,7 @@ export const CommandPaletteModal: React.FC = () => {
         id: 'toggle-language',
         label: isEn ? 'Switch Language to Bahasa Indonesia' : 'Ganti Bahasa ke English',
         group: systemGroup,
+        keywords: 'language bahasa indonesia english locale',
         icon: Globe,
         run: () => setLanguage(isEn ? 'id' : 'en'),
       },
@@ -148,6 +157,7 @@ export const CommandPaletteModal: React.FC = () => {
         id: 'export-backup',
         label: isEn ? 'Export Backup JSON (no secrets)' : 'Ekspor Backup JSON (tanpa rahasia)',
         group: systemGroup,
+        keywords: 'export backup json cadangan',
         icon: Download,
         run: () => exportBackupJson(false),
       },
@@ -155,6 +165,7 @@ export const CommandPaletteModal: React.FC = () => {
         id: 'open-about',
         label: isEn ? 'About & Check for Updates' : 'Tentang & Periksa Update',
         group: systemGroup,
+        keywords: 'about update version tentang pembaruan versi',
         icon: Info,
         run: () => setAboutModalOpen(true),
       },
@@ -165,6 +176,7 @@ export const CommandPaletteModal: React.FC = () => {
         id: 'export-md',
         label: isEn ? 'Export Active Chat to Markdown' : 'Ekspor Chat Aktif ke Markdown',
         group: coreGroup,
+        keywords: 'export markdown chat ekspor',
         icon: Download,
         run: () => exportConversationMarkdown(activeConversation.id),
       });
@@ -218,12 +230,26 @@ export const CommandPaletteModal: React.FC = () => {
   }, [actions, query]);
 
   useEffect(() => {
-    if (commandPaletteOpen) {
-      setQuery('');
-      setSelectedIndex(0);
-      window.setTimeout(() => inputRef.current?.focus(), 10);
-    }
-  }, [commandPaletteOpen]);
+    if (!commandPaletteOpen) return;
+    setQuery('');
+    setSelectedIndex(0);
+    inputRef.current?.focus();
+    const rafId = window.requestAnimationFrame(() => inputRef.current?.focus());
+    const timerId = window.setTimeout(() => inputRef.current?.focus(), 20);
+    const onGlobalEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setCommandPaletteOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onGlobalEscape, true);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
+      window.removeEventListener('keydown', onGlobalEscape, true);
+    };
+  }, [commandPaletteOpen, setCommandPaletteOpen]);
 
   useEffect(() => {
     setSelectedIndex((prev) => (filtered.length === 0 ? 0 : Math.min(prev, filtered.length - 1)));

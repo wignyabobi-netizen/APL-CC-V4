@@ -36,6 +36,7 @@ test('backup bundle strips secrets, computes verifiable checksum, rejects tamper
       },
     ],
   });
+  assert.equal(bundle.app, 'APL-CC-V4');
   assert.ok(bundle.checksum && bundle.checksum.startsWith('fnv1a64:'));
 
   const json = JSON.stringify(bundle);
@@ -66,16 +67,18 @@ test('backup bundle strips secrets, computes verifiable checksum, rejects tamper
   });
   assert.equal(parseStudioBackupBundle(tamperedSecret).ok, false);
 
-  // Legacy unsigned bundle without checksum still strips any injected secrets
+  // Legacy unsigned bundle without checksum still strips any injected secrets (and accepts APL-CC-V3 header)
   const { checksum: _removed, ...unsignedBundle } = bundle;
   const legacyInjected = JSON.stringify({
     ...unsignedBundle,
+    app: 'APL-CC-V3',
     settings: { ...bundle.settings, bridgeToken: 'injected', freeLlmApiKey: 'injected2' },
   });
   const parsedLegacy = parseStudioBackupBundle(legacyInjected);
   assert.equal(parsedLegacy.ok, true);
   if (parsedLegacy.ok) {
     assert.equal(parsedLegacy.checksumVerified, false);
+    assert.equal(parsedLegacy.bundle.app, 'APL-CC-V3');
     assert.equal(parsedLegacy.bundle.settings?.bridgeToken, '');
     assert.equal(parsedLegacy.bundle.settings?.freeLlmApiKey, '');
   }

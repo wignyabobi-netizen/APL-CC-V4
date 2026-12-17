@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -14,24 +15,76 @@ test('Electron built artifacts exist and expose no syntax errors', () => {
   );
   const preload = fs.readFileSync(path.resolve(process.cwd(), 'dist-electron', 'preload.cjs'), 'utf8');
   assert.match(preload, /aplDesktop/);
+  assert.match(preload, /setLanguage/);
 });
 
 test(
-  'Electron desktop runtime launch check (requires display/Windows/macOS)',
+  'Electron desktop runtime E2E verifies preload isolation, managed Bridge, secret isolation, and clean exit',
   { skip: !hasDisplay || process.env.SKIP_ELECTRON_SMOKE === '1' },
   async () => {
     const { _electron: electron } = await import('@playwright/test');
-    const app = await electron.launch({ args: [mainBundle] });
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'apl-cc-v4-electron-e2e-'));
+    const electronApp = await electron.launch({
+      args: [mainBundle],
+      env: {
+        ...process.env,
+        APL_CC_TEST_USER_DATA_DIR: tempUserData,
+        CLAUDE_BRIDGE_PORT: '0',
+      },
+    });
     try {
-      const win = await app.firstWindow();
+      const win = await electronApp.firstWindow();
       const title = await win.title();
       assert.ok(title.length > 0);
+
       const hasRequire = await win.evaluate(() => typeof window.require !== 'undefined');
       assert.equal(hasRequire, false);
-      const isDesktop = await win.evaluate(() => Boolean(window.aplDesktop?.isDesktop));
-      assert.equal(isDesktop, true);
+
+      const desktopSummary = await win.evaluate(async () => {
+        const api = window.aplDesktop;
+        if (!api) return null;
+        const info = await api.bridge.getInfo();
+        const sessionToken = await api.bridge.getToken();
+        const leakedBridgeToken = await api.secrets.get('bridgeToken');
+        const setBlocked = await api.secrets.set('bridgeToken', 'override-attempt-123456');
+        const langSwitch = await api.setLanguage('en');
+        return {
+          isDesktop: api.isDesktop,
+          info,
+          hasSessionToken: typeof sessionToken === 'string' && sessionToken.length >= 16,
+          leakedBridgeToken,
+          setBlocked,
+          langSwitch,
+          sessionToken,
+        };
+      });
+
+      assert.ok(desktopSummary);
+      assert.equal(desktopSummary.isDesktop, true);
+      assert.equal(desktopSummary.info.running, true);
+      assert.ok(desktopSummary.info.port > 0);
+      assert.equal(desktopSummary.hasSessionToken, true);
+      assert.equal(desktopSummary.leakedBridgeToken, null);
+      assert.equal(desktopSummary.setBlocked.ok, false);
+      assert.equal(desktopSummary.langSwitch.ok, true);
+      assert.equal(desktopSummary.langSwitch.language, 'en');
+
+      // Verify managed Local Bridge responds cleanly using ephemeral session token
+      const healthRes = await fetch(`${desktopSummary.info.url}/health`);
+      assert.equal(healthRes.status, 200);
+      const detailsRes = await fetch(`${desktopSummary.info.url}/health/details`, {
+        headers: { Authorization: `Bearer ${desktopSummary.sessionToken}` },
+      });
+      assert.equal(detailsRes.status, 200);
+      const details = await detailsRes.json();
+      assert.equal(details.effortLevelEnv, 'max');
+      assert.equal(details.ultraCodeActive, true);
     } finally {
-      await app.close();
+      await electronApp.close();
+      // Give child cleanup a short moment and verify bridge.lock is released
+      await new Promise((r) => setTimeout(r, 400));
+      assert.equal(fs.existsSync(path.join(tempUserData, 'bridge.lock')), false);
+      fs.rmSync(tempUserData, { recursive: true, force: true });
     }
   }
 );

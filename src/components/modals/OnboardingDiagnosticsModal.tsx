@@ -58,7 +58,6 @@ export const OnboardingDiagnosticsModal: React.FC = () => {
     cliModelState,
     providerCompatibility,
     effectiveWorkspacePath,
-    secretStorageMode,
     setActiveTab,
     testLocalBridge,
   } = useStudio();
@@ -67,7 +66,8 @@ export const OnboardingDiagnosticsModal: React.FC = () => {
   const desktop = getDesktopApi();
   const [safeStorageStatus, setSafeStorageStatus] = useState<{
     available: boolean;
-    backend: string;
+    backend: string | null;
+    error?: string | null;
   } | null>(null);
   const [bridgeSafeStorageErr, setBridgeSafeStorageErr] = useState<string | null>(null);
 
@@ -132,6 +132,15 @@ export const OnboardingDiagnosticsModal: React.FC = () => {
     },
   };
 
+  const safeStorageErrorText = safeStorageStatus?.error || bridgeSafeStorageErr || null;
+  const safeStorageDiagStatus: DiagnosticCheckStatus = !desktop
+    ? 'unavailable'
+    : !safeStorageStatus
+      ? 'untested'
+      : safeStorageStatus.available && !safeStorageErrorText
+        ? 'ok'
+        : 'fail';
+
   const rows: CheckRow[] = [
     {
       id: 'runtime',
@@ -160,37 +169,53 @@ export const OnboardingDiagnosticsModal: React.FC = () => {
     },
     {
       id: 'bridge-auth',
-      label: isEn ? '3. Bridge Auth & Secret Token' : '3. Autentikasi Bridge & Token',
+      label: isEn ? '3. Bridge Token Authentication' : '3. Autentikasi Token Bridge',
       status: bridgeAuthError
         ? 'fail'
-        : desktop && safeStorageStatus && !safeStorageStatus.available
-          ? 'fail'
-          : bridgeConnected && diagnosticsReport?.tokenConfigured
-            ? 'ok'
-            : bridgeUntested
-              ? 'untested'
-              : settings.bridgeToken
-                ? 'unverified'
-                : 'fail',
+        : bridgeConnected && diagnosticsReport?.tokenConfigured
+          ? 'ok'
+          : bridgeUntested
+            ? 'untested'
+            : settings.bridgeToken
+              ? 'unverified'
+              : 'fail',
       detail: bridgeAuthError
         ? isEn
           ? 'Token rejected (401). Check Settings or restart Bridge.'
           : 'Token ditolak (401). Periksa Pengaturan atau restart Bridge.'
-        : bridgeSafeStorageErr
-          ? bridgeSafeStorageErr
-          : diagnosticsReport?.tokenMask
-            ? `${diagnosticsReport.tokenMask} (${isEn ? 'session token active' : 'token sesi aktif'})`
-            : settings.bridgeToken
-              ? isEn
-                ? 'Token present in memory; awaiting Bridge check'
-                : 'Token tersedia di memori; menunggu pemeriksaan Bridge'
+        : diagnosticsReport?.tokenMask
+          ? `${diagnosticsReport.tokenMask} (${isEn ? 'session token active' : 'token sesi aktif'})`
+          : settings.bridgeToken
+            ? isEn
+              ? 'Token present in memory; awaiting Bridge verification'
+              : 'Token tersedia di memori; menunggu verifikasi Bridge'
+            : isEn
+              ? 'No Bridge token available'
+              : 'Token Bridge tidak tersedia',
+    },
+    {
+      id: 'safe-storage',
+      label: isEn ? '4. OS Secret Storage (safeStorage)' : '4. Penyimpanan Rahasia OS (safeStorage)',
+      status: safeStorageDiagStatus,
+      detail: !desktop
+        ? isEn
+          ? 'Browser mode: memory-only secrets (OS safeStorage requires Electron Desktop)'
+          : 'Mode browser: rahasia memori-saja (OS safeStorage hanya tersedia di Desktop Electron)'
+        : !safeStorageStatus
+          ? isEn
+            ? 'Checking Electron safeStorage status...'
+            : 'Memeriksa status Electron safeStorage...'
+          : safeStorageErrorText
+            ? safeStorageErrorText
+            : safeStorageStatus.available
+              ? `OS safeStorage (${safeStorageStatus.backend || 'active'})`
               : isEn
-                ? 'No Bridge token available'
-                : 'Token Bridge tidak tersedia',
+                ? `OS encryption unavailable (${safeStorageStatus.backend || 'none'}) — plaintext fallback blocked`
+                : `Enkripsi OS tidak tersedia (${safeStorageStatus.backend || 'none'}) — fallback plaintext ditolak`,
     },
     {
       id: 'cli-discovery',
-      label: isEn ? '4. Claude CLI Discovery' : '4. Penemuan Claude Code CLI',
+      label: isEn ? '5. Claude CLI Discovery' : '5. Penemuan Claude Code CLI',
       status: bridgeUntested
         ? 'untested'
         : !bridgeConnected
@@ -211,7 +236,7 @@ export const OnboardingDiagnosticsModal: React.FC = () => {
     },
     {
       id: 'cli-version',
-      label: isEn ? '5. Claude CLI Version (--version)' : '5. Versi Claude CLI (--version)',
+      label: isEn ? '6. Claude CLI Version (--version)' : '6. Versi Claude CLI (--version)',
       status: bridgeUntested
         ? 'untested'
         : !bridgeConnected || !cliFound
@@ -227,7 +252,7 @@ export const OnboardingDiagnosticsModal: React.FC = () => {
     },
     {
       id: 'cli-auth',
-      label: isEn ? '6. Claude CLI Authentication' : '6. Autentikasi Claude CLI',
+      label: isEn ? '7. Claude CLI Authentication' : '7. Autentikasi Claude CLI',
       status: bridgeUntested
         ? 'untested'
         : !bridgeConnected
@@ -247,7 +272,7 @@ export const OnboardingDiagnosticsModal: React.FC = () => {
     },
     {
       id: 'workspace-dir',
-      label: isEn ? '7. Workspace Directory' : '7. Direktori Workspace',
+      label: isEn ? '8. Workspace Directory' : '8. Direktori Workspace',
       status: bridgeUntested
         ? 'untested'
         : !bridgeConnected
@@ -265,7 +290,7 @@ export const OnboardingDiagnosticsModal: React.FC = () => {
     },
     {
       id: 'workspace-access',
-      label: isEn ? '8. Workspace Read/Write Access' : '8. Akses Baca/Tulis Workspace',
+      label: isEn ? '9. Workspace Read/Write Access' : '9. Akses Baca/Tulis Workspace',
       status: bridgeUntested
         ? 'untested'
         : !bridgeConnected || !wsValid
@@ -287,7 +312,7 @@ export const OnboardingDiagnosticsModal: React.FC = () => {
     },
     {
       id: 'actual-model',
-      label: isEn ? '9. Active / Observed Model' : '9. Model Aktif / Teramati',
+      label: isEn ? '10. Active / Observed Model' : '10. Model Aktif / Teramati',
       status: bridgeUntested
         ? 'untested'
         : observedModel
@@ -305,7 +330,7 @@ export const OnboardingDiagnosticsModal: React.FC = () => {
     },
     {
       id: 'effort-level',
-      label: isEn ? '10. Effort Level Policy' : '10. Tingkat Penalaran (Effort)',
+      label: isEn ? '11. Effort Level Policy' : '11. Tingkat Penalaran (Effort)',
       status: (effortVal || 'max') === 'max' ? (bridgeConnected ? 'ok' : 'unverified') : 'unverified',
       detail: `CLAUDE_CODE_EFFORT_LEVEL=${effortVal || 'max'} (${
         isEn ? 'enforced per CLI run' : 'diterapkan pada setiap proses CLI'
@@ -313,7 +338,7 @@ export const OnboardingDiagnosticsModal: React.FC = () => {
     },
     {
       id: 'ultracode',
-      label: '11. UltraCode (env / settings / runtime)',
+      label: '12. UltraCode (env / settings / runtime)',
       status: bridgeUntested
         ? 'untested'
         : !bridgeConnected
@@ -341,7 +366,7 @@ export const OnboardingDiagnosticsModal: React.FC = () => {
     },
     {
       id: 'gateway',
-      label: isEn ? '12. FreeLLMAPI Gateway (Optional)' : '12. Gateway FreeLLMAPI (Opsional)',
+      label: isEn ? '13. FreeLLMAPI Gateway (Optional)' : '13. Gateway FreeLLMAPI (Opsional)',
       status:
         providerCompatibility === 'unconfigured'
           ? 'unavailable'
@@ -362,33 +387,22 @@ export const OnboardingDiagnosticsModal: React.FC = () => {
               : `${settings.freeLlmApiUrl} (${providerCompatibility})`,
     },
     {
-      id: 'storage-health',
-      label: isEn ? '13. Local & Secret Storage' : '13. Kesehatan Penyimpanan & Rahasia',
-      status:
-        !storageWritable || (desktop && safeStorageStatus && !safeStorageStatus.available)
-          ? 'fail'
-          : 'ok',
-      detail: !storageWritable
+      id: 'local-storage-health',
+      label: isEn ? '14. Local Storage Health' : '14. Kesehatan Penyimpanan Lokal',
+      status: storageWritable ? 'ok' : 'fail',
+      detail: storageWritable
         ? isEn
-          ? 'localStorage write probe failed (quota full or disabled)'
-          : 'Uji tulis localStorage gagal (kuota penuh atau diblokir)'
-        : desktop
-          ? safeStorageStatus
-            ? safeStorageStatus.available
-              ? `OS safeStorage (${safeStorageStatus.backend}) + localStorage OK`
-              : isEn
-                ? `OS encryption unavailable (${safeStorageStatus.backend}) — secrets cannot persist`
-                : `Enkripsi OS tidak tersedia (${safeStorageStatus.backend}) — rahasia tidak dapat disimpan permanen`
-            : `${secretStorageMode} · localStorage OK`
-          : isEn
-            ? 'Memory-only secret mode + localStorage OK (plaintext secrets blocked)'
-            : 'Mode rahasia memori-saja + localStorage OK (secret plaintext diblokir)',
+          ? 'localStorage read/write probe OK (plaintext secrets excluded)'
+          : 'Uji tulis/baca localStorage OK (rahasia plaintext dikecualikan)'
+        : isEn
+          ? 'localStorage write probe failed (quota full or blocked)'
+          : 'Uji tulis localStorage gagal (kuota penuh atau diblokir)',
     },
     {
       id: 'app-version',
-      label: isEn ? '14. Application Version' : '14. Versi Aplikasi',
+      label: isEn ? '15. Application Version' : '15. Versi Aplikasi',
       status: 'ok',
-      detail: `APL-CC-V3 v${desktop?.appVersion || APP_VERSION_FALLBACK}`,
+      detail: `APL-CC-V4 v${desktop?.appVersion || APP_VERSION_FALLBACK}`,
     },
   ];
 
@@ -409,8 +423,8 @@ export const OnboardingDiagnosticsModal: React.FC = () => {
       }
       subtitle={
         isEn
-          ? 'APL-CC-V3 connects to one native Claude Code CLI through Local Bridge. Your ~/.claude config is never overwritten.'
-          : 'APL-CC-V3 terhubung ke satu Claude Code CLI native melalui Local Bridge. Konfigurasi ~/.claude tidak pernah ditimpa.'
+          ? 'APL-CC-V4 connects to one native Claude Code CLI through Local Bridge. Your ~/.claude config is never overwritten.'
+          : 'APL-CC-V4 terhubung ke satu Claude Code CLI native melalui Local Bridge. Konfigurasi ~/.claude tidak pernah ditimpa.'
       }
       footer={
         <div className="w-full flex flex-wrap items-center justify-between gap-2">

@@ -44,6 +44,8 @@ const api = Object.freeze({
   updater: Object.freeze({
     checkForUpdates: () => ipcRenderer.invoke('apl:updater:checkForUpdates'),
   }),
+  setLanguage: (lang: 'id' | 'en') =>
+    ipcRenderer.invoke('apl:app:setLanguage', lang === 'en' ? 'en' : 'id'),
   onMenuAction: (listener: (action: string) => void) => {
     if (typeof listener !== 'function') return () => {};
     const wrapped = (_event: Electron.IpcRendererEvent, action: unknown) => {

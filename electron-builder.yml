@@ -1,6 +1,6 @@
 appId: io.aplcc.claudecodestudio
 productName: Claude Code Studio
-copyright: Copyright (c) 2026 APL-CC-V3
+copyright: Copyright (c) 2026 APL-CC-V4
 directories:
   output: release
 asar: true

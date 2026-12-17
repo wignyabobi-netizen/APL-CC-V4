@@ -15,7 +15,8 @@ export interface BridgeInfo {
 
 export class ManagedBridgeManager {
   private proc: UtilityProcess | null = null;
-  private readonly port: number;
+  private readonly requestedPort: number;
+  private boundPort: number;
   private readonly userDataDir: string;
   private readonly bridgeEntryPath: string;
   private readonly devServerUrl?: string;
@@ -38,7 +39,8 @@ export class ManagedBridgeManager {
   }) {
     this.userDataDir = options.userDataDir;
     this.bridgeEntryPath = options.bridgeEntryPath;
-    this.port = options.port || 47120;
+    this.requestedPort = options.port !== undefined && Number.isFinite(options.port) ? Number(options.port) : 47120;
+    this.boundPort = this.requestedPort;
     this.devServerUrl = options.devServerUrl;
     this.logDir = path.join(this.userDataDir, 'logs');
     this.lockFile = path.join(this.userDataDir, 'bridge.lock');
@@ -72,10 +74,10 @@ export class ManagedBridgeManager {
 
   getInfo(): BridgeInfo {
     return {
-      url: `http://127.0.0.1:${this.port}`,
+      url: `http://127.0.0.1:${this.boundPort}`,
       managed: true,
       running: this.running && this.proc !== null,
-      port: this.port,
+      port: this.boundPort,
       safeStorageAvailable: this.safeStorageAvailable,
       authError: this.authError,
     };
@@ -101,7 +103,7 @@ export class ManagedBridgeManager {
 
     const childEnv: NodeJS.ProcessEnv = {
       ...process.env,
-      CLAUDE_BRIDGE_PORT: String(this.port),
+      CLAUDE_BRIDGE_PORT: String(this.requestedPort),
       CLAUDE_BRIDGE_TOKEN: this.token,
       CLAUDE_BRIDGE_SESSION_TOKEN: this.sessionToken,
       CLAUDE_BRIDGE_LOG_DIR: this.logDir,
@@ -137,8 +139,11 @@ export class ManagedBridgeManager {
         this.proc = child;
 
         child.on('message', (msg: unknown) => {
-          const data = msg as { type?: string; message?: string };
+          const data = msg as { type?: string; message?: string; port?: number };
           if (data?.type === 'bridge:ready') {
+            if (typeof data.port === 'number' && data.port > 0) {
+              this.boundPort = data.port;
+            }
             this.running = true;
             finish({ ok: true });
           } else if (data?.type === 'bridge:error') {
@@ -166,8 +171,9 @@ export class ManagedBridgeManager {
   }
 
   private async probeHealth(): Promise<boolean> {
+    if (!this.boundPort) return false;
     try {
-      const res = await fetch(`http://127.0.0.1:${this.port}/health`);
+      const res = await fetch(`http://127.0.0.1:${this.boundPort}/health`);
       return res.ok;
     } catch {
       return false;

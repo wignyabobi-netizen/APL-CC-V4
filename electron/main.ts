@@ -24,13 +24,23 @@ import {
   isTrustedRendererUrl,
   resolveAppAssetPath,
 } from './protocol';
-import { DesktopSecretStore, migrateLegacyPlaintextToken } from './secrets';
+import {
+  DesktopSecretStore,
+  isRendererSecretKeyAllowed,
+  migrateLegacyPlaintextToken,
+} from './secrets';
 import { checkGithubReleaseUpdate } from './updater';
 import { loadWindowState, saveWindowState } from './windowState';
 
+type AppLang = 'id' | 'en';
+
 const DEV_SERVER_URL = !app.isPackaged ? process.env.APL_CC_DEV_URL || '' : '';
 const APP_VERSION = app.getVersion() || '3.0.0';
-const BRIDGE_PORT = Number(process.env.CLAUDE_BRIDGE_PORT || 47120);
+const rawBridgePort = process.env.CLAUDE_BRIDGE_PORT;
+const BRIDGE_PORT =
+  rawBridgePort !== undefined && rawBridgePort !== '' && Number.isFinite(Number(rawBridgePort))
+    ? Number(rawBridgePort)
+    : 47120;
 const MAX_PICKED_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_INLINE_TEXT_CHARS = 32_000;
 const TEXT_EXTENSIONS = new Set([
@@ -41,6 +51,10 @@ const TEXT_EXTENSIONS = new Set([
 ]);
 
 process.env.APL_CC_APP_VERSION = APP_VERSION;
+
+if (!app.isPackaged && process.env.APL_CC_TEST_USER_DATA_DIR?.trim()) {
+  app.setPath('userData', path.resolve(process.env.APL_CC_TEST_USER_DATA_DIR.trim()));
+}
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -59,6 +73,7 @@ let mainWindow: BrowserWindow | null = null;
 let bridgeManager: ManagedBridgeManager | null = null;
 let secretStore: DesktopSecretStore | null = null;
 let safeStorageError: string | null = null;
+let currentLanguage: AppLang = 'id';
 let isQuitting = false;
 
 const gotLock = app.requestSingleInstanceLock();
@@ -88,69 +103,100 @@ function sendMenuAction(action: string): void {
   }
 }
 
-function buildNativeMenu(): void {
+function buildNativeMenu(lang: AppLang = currentLanguage): void {
   const isMac = process.platform === 'darwin';
+  const isEn = lang === 'en';
   const template: Electron.MenuItemConstructorOptions[] = [
     ...(isMac
       ? [
           {
             label: app.name,
             submenu: [
-              { label: 'Tentang APL-CC-V3', click: () => sendMenuAction('open-about') },
+              {
+                label: isEn ? 'About APL-CC-V4' : 'Tentang APL-CC-V4',
+                click: () => sendMenuAction('open-about'),
+              },
               { type: 'separator' as const },
-              { role: 'quit' as const },
+              { role: 'quit' as const, label: isEn ? 'Quit' : 'Keluar' },
             ],
           },
         ]
       : []),
     {
-      label: 'File',
-      submenu: [
-        { label: 'Chat Baru', accelerator: 'CmdOrCtrl+N', click: () => sendMenuAction('new-chat') },
-        { label: 'Ekspor Chat Aktif (Markdown)', click: () => sendMenuAction('export-markdown') },
-        { type: 'separator' },
-        { label: 'Pengaturan', accelerator: 'CmdOrCtrl+,', click: () => sendMenuAction('open-settings') },
-        { type: 'separator' },
-        isMac ? { role: 'close' } : { role: 'quit' },
-      ],
-    },
-    {
-      label: 'Edit',
-      submenu: [
-        { role: 'undo' },
-        { role: 'redo' },
-        { type: 'separator' },
-        { role: 'cut' },
-        { role: 'copy' },
-        { role: 'paste' },
-        { role: 'selectAll' },
-      ],
-    },
-    {
-      label: 'Tampilan',
+      label: isEn ? 'File' : 'File',
       submenu: [
         {
-          label: 'Palet Perintah',
+          label: isEn ? 'New Chat' : 'Chat Baru',
+          accelerator: 'CmdOrCtrl+N',
+          click: () => sendMenuAction('new-chat'),
+        },
+        {
+          label: isEn ? 'Export Active Chat (Markdown)' : 'Ekspor Chat Aktif (Markdown)',
+          click: () => sendMenuAction('export-markdown'),
+        },
+        { type: 'separator' },
+        {
+          label: isEn ? 'Settings' : 'Pengaturan',
+          accelerator: 'CmdOrCtrl+,',
+          click: () => sendMenuAction('open-settings'),
+        },
+        { type: 'separator' },
+        isMac
+          ? { role: 'close', label: isEn ? 'Close Window' : 'Tutup Jendela' }
+          : { role: 'quit', label: isEn ? 'Exit' : 'Keluar' },
+      ],
+    },
+    {
+      label: isEn ? 'Edit' : 'Edit',
+      submenu: [
+        { role: 'undo', label: isEn ? 'Undo' : 'Urungkan' },
+        { role: 'redo', label: isEn ? 'Redo' : 'Ulangi' },
+        { type: 'separator' },
+        { role: 'cut', label: isEn ? 'Cut' : 'Potong' },
+        { role: 'copy', label: isEn ? 'Copy' : 'Salin' },
+        { role: 'paste', label: isEn ? 'Paste' : 'Tempel' },
+        { role: 'selectAll', label: isEn ? 'Select All' : 'Pilih Semua' },
+      ],
+    },
+    {
+      label: isEn ? 'View' : 'Tampilan',
+      submenu: [
+        {
+          label: isEn ? 'Command Palette' : 'Palet Perintah',
           accelerator: 'CmdOrCtrl+K',
           click: () => sendMenuAction('command-palette'),
         },
-        { label: 'Tampilkan / Sembunyikan Sidebar', click: () => sendMenuAction('toggle-sidebar') },
+        {
+          label: isEn ? 'Toggle Sidebar' : 'Tampilkan / Sembunyikan Sidebar',
+          click: () => sendMenuAction('toggle-sidebar'),
+        },
         { type: 'separator' },
-        { role: 'resetZoom' },
-        { role: 'zoomIn' },
-        { role: 'zoomOut' },
+        { role: 'resetZoom', label: isEn ? 'Actual Size' : 'Ukuran Asli' },
+        { role: 'zoomIn', label: isEn ? 'Zoom In' : 'Perbesar' },
+        { role: 'zoomOut', label: isEn ? 'Zoom Out' : 'Perkecil' },
         { type: 'separator' },
-        { role: 'togglefullscreen' },
-        ...(!app.isPackaged ? [{ type: 'separator' as const }, { role: 'toggleDevTools' as const }] : []),
+        { role: 'togglefullscreen', label: isEn ? 'Toggle Full Screen' : 'Layar Penuh' },
+        ...(!app.isPackaged
+          ? [{ type: 'separator' as const }, { role: 'toggleDevTools' as const }]
+          : []),
       ],
     },
     {
-      label: 'Bantuan',
+      label: isEn ? 'Help' : 'Bantuan',
       submenu: [
-        { label: 'Diagnostik Koneksi', click: () => sendMenuAction('open-diagnostics') },
-        { label: 'Periksa Pembaruan...', click: () => sendMenuAction('check-updates') },
+        {
+          label: isEn ? 'Connection Diagnostics' : 'Diagnostik Koneksi',
+          click: () => sendMenuAction('open-diagnostics'),
+        },
+        {
+          label: isEn ? 'Check for Updates...' : 'Periksa Pembaruan...',
+          click: () => sendMenuAction('check-updates'),
+        },
         { type: 'separator' },
-        { label: 'Tentang APL-CC-V3', click: () => sendMenuAction('open-about') },
+        {
+          label: isEn ? 'About APL-CC-V4' : 'Tentang APL-CC-V4',
+          click: () => sendMenuAction('open-about'),
+        },
       ],
     },
   ];
@@ -179,8 +225,8 @@ function registerAppProtocol(): void {
   });
 }
 
-function installSecurityHeaders(): void {
-  const bridgeOrigin = `http://127.0.0.1:${BRIDGE_PORT}`;
+function installSecurityHeaders(boundBridgePort: number): void {
+  const bridgeOrigin = `http://127.0.0.1:${boundBridgePort}`;
   const csp = buildContentSecurityPolicy(bridgeOrigin, DEV_SERVER_URL || undefined);
 
   // Deny all browser-level permission requests (camera, microphone, geolocation, notifications)
@@ -214,6 +260,16 @@ function redactText(raw: string, secrets: string[]): string {
 }
 
 function registerIpcHandlers(): void {
+  ipcMain.handle('apl:app:setLanguage', (event, lang: unknown) => {
+    assertTrustedSender(event);
+    const normalized: AppLang = lang === 'en' ? 'en' : 'id';
+    if (normalized !== currentLanguage) {
+      currentLanguage = normalized;
+      buildNativeMenu(currentLanguage);
+    }
+    return { ok: true, language: currentLanguage };
+  });
+
   ipcMain.handle('apl:bridge:getInfo', (event) => {
     assertTrustedSender(event);
     return (
@@ -223,7 +279,7 @@ function registerIpcHandlers(): void {
         running: false,
         port: BRIDGE_PORT,
         safeStorageAvailable: secretStore?.isAvailable() ?? false,
-        authError: safeStorageError,
+        authError: safeStorageError || secretStore?.getLastError() || null,
       }
     );
   });
@@ -253,7 +309,7 @@ function registerIpcHandlers(): void {
       backend: secretStore?.getStorageBackend() ?? null,
       hasBridgeToken: available ? await secretStore?.has('bridgeToken') : false,
       hasFreeLlmApiKey: available ? await secretStore?.has('freeLlmApiKey') : false,
-      error: safeStorageError,
+      error: safeStorageError || secretStore?.getLastError() || null,
     };
   });
 
@@ -262,6 +318,7 @@ function registerIpcHandlers(): void {
     if (typeof key !== 'string' || !secretStore) return null;
     // Never expose permanent bridgeToken to renderer process via IPC
     if (key === 'bridgeToken') return null;
+    if (!isRendererSecretKeyAllowed(key)) return null;
     return secretStore.get(key);
   });
 
@@ -270,12 +327,21 @@ function registerIpcHandlers(): void {
     if (typeof key !== 'string' || typeof value !== 'string' || !secretStore) {
       return { ok: false, error: 'Invalid secret arguments.' };
     }
+    if (key === 'bridgeToken' || !isRendererSecretKeyAllowed(key)) {
+      return {
+        ok: false,
+        error: 'Kunci bridgeToken dikelola secara eksklusif oleh proses utama desktop.',
+      };
+    }
     return secretStore.set(key, value);
   });
 
   ipcMain.handle('apl:secrets:delete', async (event, key: unknown) => {
     assertTrustedSender(event);
     if (typeof key !== 'string' || !secretStore) return false;
+    if (key === 'bridgeToken' || !isRendererSecretKeyAllowed(key)) {
+      return false;
+    }
     return secretStore.delete(key);
   });
 
@@ -316,7 +382,7 @@ function registerIpcHandlers(): void {
     assertTrustedSender(event);
     if (!mainWindow) return { ok: false, error: 'Window unavailable.' };
     const saveRes = await dialog.showSaveDialog(mainWindow, {
-      defaultPath: `apl-cc-v3-diagnostics-${new Date().toISOString().slice(0, 10)}.log`,
+      defaultPath: `apl-cc-v4-diagnostics-${new Date().toISOString().slice(0, 10)}.log`,
       filters: [{ name: 'Log files', extensions: ['log', 'txt'] }],
     });
     if (saveRes.canceled || !saveRes.filePath || saveRes.filePath.includes('\0')) {
@@ -329,7 +395,7 @@ function registerIpcHandlers(): void {
     const apiKey = await secretStore?.get('freeLlmApiKey');
     if (apiKey) secretsToMask.push(apiKey);
     const chunks: string[] = [
-      `APL-CC-V3 Desktop Diagnostics (${APP_VERSION})`,
+      `APL-CC-V4 Desktop Diagnostics (${APP_VERSION})`,
       `Platform: ${process.platform} ${process.arch} · Electron ${process.versions.electron}`,
       `Exported: ${new Date().toISOString()}`,
       '',
@@ -463,11 +529,14 @@ function createMainWindow(): void {
 
   win.webContents.on('render-process-gone', async (_event, details) => {
     if (isQuitting || win.isDestroyed()) return;
+    const isEn = currentLanguage === 'en';
     const choice = await dialog.showMessageBox(win, {
       type: 'error',
-      title: 'Renderer Stopped',
-      message: `Jendela aplikasi berhenti secara tak terduga (${details.reason}).`,
-      buttons: ['Muat Ulang', 'Keluar'],
+      title: isEn ? 'Renderer Stopped' : 'Renderer Berhenti',
+      message: isEn
+        ? `The application window stopped unexpectedly (${details.reason}).`
+        : `Jendela aplikasi berhenti secara tak terduga (${details.reason}).`,
+      buttons: isEn ? ['Reload', 'Quit'] : ['Muat Ulang', 'Keluar'],
       defaultId: 0,
     });
     if (choice.response === 0) {
@@ -494,12 +563,23 @@ app.whenReady().then(async () => {
   let storedToken: string | null = null;
 
   if (safeAvailable) {
-    storedToken = await secretStore.get('bridgeToken');
-    if (!storedToken) {
+    const existingRes = await secretStore.getDetailed('bridgeToken');
+    if (!existingRes.ok) {
+      safeStorageError =
+        existingRes.error || 'Gagal membaca penyimpanan rahasia terenkripsi OS (safeStorage).';
+    } else if (existingRes.value) {
+      storedToken = existingRes.value;
+    } else {
       const generated = crypto.randomBytes(32).toString('hex');
       const saveRes = await secretStore.set('bridgeToken', generated);
       if (saveRes.ok) {
-        storedToken = await secretStore.get('bridgeToken');
+        const verifiedRes = await secretStore.getDetailed('bridgeToken');
+        if (verifiedRes.ok && verifiedRes.value === generated) {
+          storedToken = verifiedRes.value;
+        } else {
+          safeStorageError =
+            verifiedRes.error || 'Verifikasi baca token safeStorage OS gagal setelah penulisan.';
+        }
       } else {
         safeStorageError = saveRes.error || 'Gagal menyimpan token ke safeStorage OS.';
       }
@@ -521,10 +601,11 @@ app.whenReady().then(async () => {
   });
 
   registerAppProtocol();
-  installSecurityHeaders();
-  registerIpcHandlers();
-  buildNativeMenu();
   await bridgeManager.start();
+  const actualBridgePort = bridgeManager.getInfo().port || BRIDGE_PORT || 47120;
+  installSecurityHeaders(actualBridgePort);
+  registerIpcHandlers();
+  buildNativeMenu(currentLanguage);
   createMainWindow();
 
   app.on('activate', () => {
